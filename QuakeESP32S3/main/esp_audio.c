@@ -34,6 +34,7 @@
 
 static const char *TAG = "audio";
 int8_t audioBuffer[AUDIO_BUFFER_LENGTH * 2];
+extern int boardGetAudioGain256(void);
 static volatile uint32_t playIndex;
 
 #if AUDIO_OUTPUT != AUDIO_OUTPUT_NONE
@@ -47,11 +48,16 @@ static void audioTask(void *arg)
     while (1)
     {
         uint32_t idx = playIndex;
+                int gain = boardGetAudioGain256();
         for (int i = 0; i < AUDIO_CHUNK_FRAMES; i++)
         {
             uint32_t f = ((idx + i) & (AUDIO_BUFFER_LENGTH - 1)) * 2;
-            out[2 * i] = (int16_t) ((in[f] - 128) << AUDIO_SAMPLE_SHIFT);
-            out[2 * i + 1] = (int16_t) ((in[f + 1] - 128) << AUDIO_SAMPLE_SHIFT);
+            int32_t sL = (((int32_t)((int)in[f] - 128) << AUDIO_SAMPLE_SHIFT) * gain) >> 8;
+            int32_t sR = (((int32_t)((int)in[f + 1] - 128) << AUDIO_SAMPLE_SHIFT) * gain) >> 8;
+            if (sL > 32767) sL = 32767; else if (sL < -32768) sL = -32768;
+            if (sR > 32767) sR = 32767; else if (sR < -32768) sR = -32768;
+            out[2 * i] = (int16_t)sL;
+            out[2 * i + 1] = (int16_t)sR;
         }
         playIndex = (idx + AUDIO_CHUNK_FRAMES) & (AUDIO_BUFFER_LENGTH - 1);
         size_t written;

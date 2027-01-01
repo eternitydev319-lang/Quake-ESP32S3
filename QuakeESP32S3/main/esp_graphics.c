@@ -95,18 +95,14 @@ static void drawV6GamepadBarChunk(uint16_t *buf, int pyStart, int rows, uint32_t
             int tx0 = x0 + (B[b].w - len * 8) / 2;
 
             for (int x = x0; x <= x1; x++) {
-                if (py == 0 || py == 39 || x == x0 || x == x1) {
-                    row[x] = cBlk;
-                } else if (py == 1 || py == 38 || x == x0 + 1 || x == x1 - 1) {
-                    row[x] = cBrd;
-                } else {
+                if (py == 0 || py == 39 || x == x0 || x == x1) row[x] = cBlk;
+                else if (py == 1 || py == 38 || x == x0 + 1 || x == x1 - 1) row[x] = cBrd;
+                else {
                     uint16_t px = fill;
                     if (py >= 16 && py < 24 && x >= tx0 && x < tx0 + len * 8) {
                         int chIdx = (x - tx0) >> 3;
                         int bit = (x - tx0) & 7;
-                        if (font8x8_basic[(uint8_t)B[b].lbl[chIdx]][py - 16] & (1 << bit)) {
-                            px = cTxt;
-                        }
+                        if (font8x8_basic[(uint8_t)B[b].lbl[chIdx]][py - 16] & (1 << bit)) px = cTxt;
                     }
                     row[x] = px;
                 }
@@ -130,10 +126,7 @@ static void displayTask(void *arg)
         for (int outY = 0, k = 0; outY < outLines; outY += OUT_LINES_PER_CHUNK, k++)
         {
             uint16_t *buffer = lineBuffers[k % DISPLAY_MAX_QUEUED];
-            if (k >= DISPLAY_MAX_QUEUED)
-            {
-                displayWaitOne();
-            }
+            if (k >= DISPLAY_MAX_QUEUED) displayWaitOne();
             const uint16_t *pal = (const uint16_t*) displayData.pPalette;
             int n = outLines - outY < OUT_LINES_PER_CHUNK ? outLines - outY : OUT_LINES_PER_CHUNK;
             int lastSrc = 0;
@@ -150,10 +143,7 @@ static void displayTask(void *arg)
                     dst[i + 2] = pal[(p >> 16) & 0xFF];
                     dst[i + 3] = pal[p >> 24];
                 }
-                if (overlay && outY + l < OUT_LINES(DRAW_BUFFER_HEIGHT))
-                {
-                    touchDrawOverlay(dst, OUT_FIRST_LINE + outY + l);
-                }
+                if (overlay && outY + l < OUT_LINES(DRAW_BUFFER_HEIGHT)) touchDrawOverlay(dst, OUT_FIRST_LINE + outY + l);
             }
             displayData.displayDmaLineBuffersSent = (lastSrc + 1) / (PIXELS_PER_DMA_LINE / SCREEN_WIDTH);
             displaySendPixels(buffer, n * SCREEN_WIDTH, outY + n >= outLines);

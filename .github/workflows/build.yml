@@ -1,0 +1,35 @@
+name: Build Quake ota_1 Firmware
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Compile QuakeESP32S3 in Cloud (ESP-IDF v5.5)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5
+          target: esp32s3
+          path: QuakeESP32S3
+          command: |
+            idf.py -B build-gen -DBOARD=BOARD_GENERIC set-target esp32s3
+            idf.py -B build-gen -DBOARD=BOARD_GENERIC build
+            mkdir -p ../out
+            for f in build-gen/*.bin; do
+              sz=$(stat -c%s "$f")
+              if [ "$sz" -gt 300000 ]; then
+                cp "$f" ../out/quake_fw.bin
+              fi
+            done
+            cp tools/MCUPackConverter/bin/Debug/MCUPackConverter.exe ../out/ || true
+
+      - name: Package quake_fw.bin + Converter
+        uses: actions/upload-artifact@v4
+        with:
+          name: quake-v6-ota1
+          path: out/

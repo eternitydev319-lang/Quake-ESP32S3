@@ -359,31 +359,194 @@ int boardTouchRead(boardTouchPoint_t *points)
 }
 
 #elif BOARD == BOARD_GENERIC
-void boardInit(void)
-{
+
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "driver/spi_master.h"
+#include "nvs_flash.h"
+#include "nvs.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "display.h"
+
+#define GEN_TOUCH_CS      15
+#define GEN_TOUCH_IRQ     6
+#define GEN_I2S_SD_PIN    14
+#define TOUCH_CAL5_MAGIC  0x5CA15002U
+
+typedef struct {
+  uint32_t magic;
+  float ax, bx, cx, ay, by, cy;
+  bool valid;
+} TouchCal5;
+
+static TouchCal5 s_tcal = {0};
+static spi_device_handle_t s_xptDev = NULL;
+static bool s_wasTouching = false;
+static int s_audioGain256 = 140;
+
+static void setBootToAndroid16(void) {
+  const esp_partition_t *ota0 = esp_partition_find_first(
+      ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
+  if (ota0) esp_ota_set_boot_partition(ota0);
 }
 
-void boardBacklightOn(void)
-{
+void boardReturnToOs(void) {
+  setBootToAndroid16();
+  vTaskDelay(pdMS_TO_TICKS(60));
+  esp_restart();
 }
 
-void boardAudioCodecInit(void)
-{
+int boardGetAudioGain256(void) {
+  return s_audioGain256;
 }
 
-bool boardWakeButtonPressed(void)
-{
-    return false;
+static uint16_t xptRead12(uint8_t cmd) {
+  uint8_t tx[3] = { cmd, 0x00, 0x00 };
+  uint8_t rx[3] = { 0, 0, 0 };
+  spi_transaction_t t = { .length = 24, .tx_buffer = tx, .rx_buffer = rx };
+  if (spi_device_polling_transmit(s_xptDev, &t) != ESP_OK) return 0;
+  return (uint16_t)((((uint16_t)rx[1] << 8) | rx[2]) >> 3) & 0x0FFF;
 }
 
-bool boardHasTouch(void)
-{
-    return false;
+static void sort5(uint16_t *a) {
+  for (int i = 1; i < 5; i++) {
+    uint16_t k = a[i]; int j = i - 1;
+    while (j >= 0 && a[j] > k) { a[j + 1] = a[j]; j--; }
+    a[j + 1] = k;
+  }
 }
 
-int boardTouchRead(boardTouchPoint_t *points)
-{
-    (void) points;
+void boardInit(void) {
+  setBootToAndroid16();
+
+  gpio_config_t csCfg = {
+    .pin_bit_mask = (1ULL << GEN_TOUCH_CS),
+    .mode = GPIO_MODE_OUTPUT,
+    .pull_up_en = GPIO_PULLUP_ENABLE,
+  };
+  gpio_config(&csCfg);
+  gpio_set_level(GEN_TOUCH_CS, 1);
+
+  gpio_config_t irqCfg = {
+    .pin_bit_mask = (1ULL << GEN_TOUCH_IRQ),
+    .mode = GPIO_MODE_INPUT,
+    .pull_up_en = GPIO_PULLUP_ENABLE,
+  };
+  gpio_config(&irqCfg);
+
+  bool muted = false;
+  uint8_t volPct = 65, mode = 1, capEn = 1, caps[3] = {100, 100, 100};
+  if (nvs_flash_init() == ESP_OK) {
+    nvs_handle_t h;
+    if (nvs_open("eternity", NVS_READONLY, &h) == ESP_OK) {
+      size_t sz = sizeof(TouchCal5);
+      if (nvs_get_blob(h, "tcal5", &s_tcal, &sz) != ESP_OK ||
+          sz != sizeof(TouchCal5) || s_tcal.magic != TOUCH_CAL5_MAGIC || !s_tcal.valid) {
+        s_tcal.valid = false;
+      }
+      uint8_t v = 0;
+      if (nvs_get_u8(h, "aud_mute", &v) == ESP_OK) muted = (v != 0);
+      if (nvs_get_u8(h, "aud_vol", &v) == ESP_OK && v <= 100) volPct = v;
+      if (nvs_get_u8(h, "aud_mode", &v) == ESP_OK) mode = v % 3;
+      if (nvs_get_u8(h, "aud_cap_en", &v) == ESP_OK) capEn = v;
+      if (nvs_get_u8(h, "aud_cap0", &v) == ESP_OK && v >= 5 && v <= 100) caps[0] = v;
+      if (nvs_get_u8(h, "aud_cap1", &v) == ESP_OK && v >= 5 && v <= 100) caps[1] = v;
+      if (nvs_get_u8(h, "aud_cap2", &v) == ESP_OK && v >= 5 && v <= 100) caps[2] = v;
+      nvs_close(h);
+    }
+  }
+
+  uint8_t maxV = capEn ? caps[mode] : 100;
+  if (volPct > maxV) volPct = maxV;
+  if (muted || volPct == 0) {
+    s_audioGain256 = 0;
+  } else {
+    int maxGain = (mode == 0) ? 140 : ((mode == 1) ? 200 : 240);
+    s_audioGain256 = 12 + ((int)volPct * maxGain) / 100;
+  }
+
+  gpio_config_t sdCfg = {
+    .pin_bit_mask = (1ULL << GEN_I2S_SD_PIN),
+    .mode = (s_audioGain256 == 0) ? GPIO_MODE_OUTPUT : GPIO_MODE_INPUT,
+    .pull_up_en = GPIO_PULLUP_DISABLE,
+    .pull_down_en = GPIO_PULLDOWN_DISABLE,
+  };
+  gpio_config(&sdCfg);
+  if (s_audioGain256 == 0) gpio_set_level(GEN_I2S_SD_PIN, 0);
+}
+
+void boardBacklightOn(void) { }
+void boardAudioCodecInit(void) { }
+bool boardWakeButtonPressed(void) { return false; }
+bool boardHasTouch(void) { return true; }
+
+int boardTouchRead(boardTouchPoint_t *points) {
+  if (!s_xptDev) {
+    spi_device_interface_config_t devCfg = {
+      .clock_speed_hz = 2500000,
+      .mode = 0,
+      .spics_io_num = GEN_TOUCH_CS,
+      .queue_size = 1,
+    };
+    if (spi_bus_add_device(DISPLAY_SPI_HOST, &devCfg, &s_xptDev) != ESP_OK) return -1;
+  }
+
+  if (gpio_get_level(GEN_TOUCH_IRQ) != 0) {
+    if (s_wasTouching) { s_wasTouching = false; return 0; }
     return -1;
+  }
+
+  if (spi_device_acquire_bus(s_xptDev, portMAX_DELAY) != ESP_OK) return -1;
+
+  uint16_t z1 = xptRead12(0xB0);
+  uint16_t z2 = xptRead12(0xC0);
+  if (((int)z1 + 4095 - (int)z2) < 250) {
+    spi_device_release_bus(s_xptDev);
+    if (s_wasTouching) { s_wasTouching = false; return 0; }
+    return -1;
+  }
+
+  uint16_t sx[5], sy[5];
+  xptRead12(0xD0);
+  for (int i = 0; i < 5; i++) sx[i] = xptRead12(0xD0);
+  xptRead12(0x90);
+  for (int i = 0; i < 5; i++) sy[i] = xptRead12(0x90);
+  xptRead12(0x80);
+  spi_device_release_bus(s_xptDev);
+
+  if (gpio_get_level(GEN_TOUCH_IRQ) != 0) {
+    if (s_wasTouching) { s_wasTouching = false; return 0; }
+    return -1;
+  }
+
+  sort5(sx); sort5(sy);
+  uint16_t rx = sx[2], ry = sy[2];
+
+  int px, py;
+  if (s_tcal.valid) {
+    float nx = ((float)rx - 2048.0f) * (1.0f / 2048.0f);
+    float ny = ((float)ry - 2048.0f) * (1.0f / 2048.0f);
+    px = (int)(s_tcal.ax * nx + s_tcal.bx * ny + s_tcal.cx + 0.5f);
+    py = (int)(s_tcal.ay * nx + s_tcal.by * ny + s_tcal.cy + 0.5f);
+  } else {
+    px = ((int)rx - 300) * 240 / (3900 - 300);
+    py = ((int)ry - 200) * 320 / (3800 - 200);
+  }
+  if (px < 0) px = 0; if (px > 239) px = 239;
+  if (py < 0) py = 0; if (py > 319) py = 319;
+
+  int lx = py;
+  int ly = 239 - px;
+
+  points[0].id = 0;
+  points[0].x = (lx < 0) ? 0 : (lx >= LCD_WIDTH ? LCD_WIDTH - 1 : lx);
+  points[0].y = (ly < 0) ? 0 : (ly >= LCD_HEIGHT ? LCD_HEIGHT - 1 : ly);
+  s_wasTouching = true;
+  return 1;
 }
+
 #endif

@@ -25,14 +25,14 @@ typedef struct {
 } v6PadBtn_t;
 
 static const v6PadBtn_t V6_BTNS[8] = {
-    {   0, 36, GP_LEFT  }, // <
-    {  36, 36, GP_UP    }, // ^
-    {  72, 36, GP_RIGHT }, // >
-    { 108, 36, GP_DOWN  }, // v
-    { 144, 48, GP_RT    }, // FIRE / Select
-    { 192, 44, GP_A     }, // JUMP / Enter
-    { 236, 42, GP_X     }, // WPN / N
-    { 278, 42, GP_START }, // ESC (tap=Menu, hold>=1.2s=Return to OS)
+    {   0, 36, GP_LEFT  },
+    {  36, 36, GP_UP    },
+    {  72, 36, GP_RIGHT },
+    { 108, 36, GP_DOWN  },
+    { 144, 48, GP_RT    },
+    { 192, 44, GP_A     },
+    { 236, 42, GP_X     },
+    { 278, 42, GP_START },
 };
 
 static portMUX_TYPE touchMux = portMUX_INITIALIZER_UNLOCKED;
@@ -93,24 +93,16 @@ static void touchTask(void *arg)
             s_dragged = false;
             s_barBtn = hitBarBtn(x, y);
             s_topOsCorner = (s_barBtn < 0 && x >= 278 && y <= 34);
-            if (s_barBtn >= 0) {
-                touchButtons = (1u << V6_BTNS[s_barBtn].button);
-            } else if (s_topOsCorner) {
-                touchButtons = (1u << GP_START);
-            } else {
-                touchButtons = 0;
-            }
+            if (s_barBtn >= 0) touchButtons = (1u << V6_BTNS[s_barBtn].button);
+            else if (s_topOsCorner) touchButtons = (1u << GP_START);
+            else touchButtons = 0;
         } else {
             if (s_barBtn >= 0) {
                 int8_t cur = hitBarBtn(x, y);
                 touchButtons = (cur >= 0) ? (1u << V6_BTNS[cur].button) : 0;
-                if (cur == 7 && s_barBtn == 7 && (nowUs - s_downUs) >= HOLD_OS_US) {
-                    boardReturnToOs();
-                }
+                if (cur == 7 && s_barBtn == 7 && (nowUs - s_downUs) >= HOLD_OS_US) boardReturnToOs();
             } else if (s_topOsCorner) {
-                if (x >= 270 && y <= 44 && (nowUs - s_downUs) >= HOLD_OS_US) {
-                    boardReturnToOs();
-                }
+                if (x >= 270 && y <= 44 && (nowUs - s_downUs) >= HOLD_OS_US) boardReturnToOs();
             } else {
                 if (abs(x - s_x0) > TAP_MAX_MOVE || abs(y - s_y0) > TAP_MAX_MOVE) s_dragged = true;
                 if (key_dest == key_game) {

@@ -18,6 +18,7 @@
 #include "graphics.h"
 #include "display.h"
 #include "esp_touch.h"
+#include "esp_input.h"
 
 #define FONT_HEIGHT 8
 #define FONT_WIDTH 8
@@ -61,13 +62,64 @@ static uint8_t *getLine(int y)
 #else
 #define OUT_LINES(srcLines)     (srcLines)
 #define SRC_LINE(outLine)       (outLine)
-#define OUT_FIRST_LINE          ((LCD_HEIGHT - SCREEN_HEIGHT) / 2)
+#define OUT_FIRST_LINE          0
 #endif
 #define OUT_LINES_PER_CHUNK     (PIXELS_PER_DMA_LINE / SCREEN_WIDTH)
+
+static void drawV6GamepadBarChunk(uint16_t *buf, int pyStart, int rows, uint32_t mask)
+{
+    typedef struct { int16_t x, w; uint8_t btn; uint16_t bg; const char *lbl; } btnDraw_t;
+    static const btnDraw_t B[8] = {
+        {   0, 36, GP_LEFT,  0x4208, "<"    },
+        {  36, 36, GP_UP,    0x4208, "^"    },
+        {  72, 36, GP_RIGHT, 0x4208, ">"    },
+        { 108, 36, GP_DOWN,  0x4208, "v"    },
+        { 144, 48, GP_RT,    0x8000, "FIRE" },
+        { 192, 44, GP_A,     0x0210, "JMP"  },
+        { 236, 42, GP_X,     0x03E0, "WPN"  },
+        { 278, 42, GP_START, 0x6000, "ESC"  },
+    };
+    const uint16_t cAct = LE2BE16(0xFD20);
+    const uint16_t cBrd = LE2BE16(0xFFFF);
+    const uint16_t cTxt = LE2BE16(0xFFFF);
+    const uint16_t cBlk = 0x0000;
+
+    for (int l = 0; l < rows; l++) {
+        int py = pyStart + l;
+        uint16_t *row = buf + l * SCREEN_WIDTH;
+        for (int b = 0; b < 8; b++) {
+            int x0 = B[b].x, x1 = x0 + B[b].w - 1;
+            bool act = (mask & (1u << B[b].btn)) != 0;
+            uint16_t fill = act ? cAct : LE2BE16(B[b].bg);
+            int len = (int)strlen(B[b].lbl);
+            int tx0 = x0 + (B[b].w - len * 8) / 2;
+
+            for (int x = x0; x <= x1; x++) {
+                if (py == 0 || py == 39 || x == x0 || x == x1) {
+                    row[x] = cBlk;
+                } else if (py == 1 || py == 38 || x == x0 + 1 || x == x1 - 1) {
+                    row[x] = cBrd;
+                } else {
+                    uint16_t px = fill;
+                    if (py >= 16 && py < 24 && x >= tx0 && x < tx0 + len * 8) {
+                        int chIdx = (x - tx0) >> 3;
+                        int bit = (x - tx0) & 7;
+                        if (font8x8_basic[(uint8_t)B[b].lbl[chIdx]][py - 16] & (1 << bit)) {
+                            px = cTxt;
+                        }
+                    }
+                    row[x] = px;
+                }
+            }
+        }
+    }
+}
 
 static void displayTask(void *arg)
 {
     (void) arg;
+    static uint32_t lastPadMask = 0xFFFFFFFF;
+    static int bootPadRefreshes = 2;
     while (1)
     {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -80,7 +132,7 @@ static void displayTask(void *arg)
             uint16_t *buffer = lineBuffers[k % DISPLAY_MAX_QUEUED];
             if (k >= DISPLAY_MAX_QUEUED)
             {
-                displayWaitOne();       // the buffer we are going to fill must have been sent
+                displayWaitOne();
             }
             const uint16_t *pal = (const uint16_t*) displayData.pPalette;
             int n = outLines - outY < OUT_LINES_PER_CHUNK ? outLines - outY : OUT_LINES_PER_CHUNK;
@@ -98,16 +150,33 @@ static void displayTask(void *arg)
                     dst[i + 2] = pal[(p >> 16) & 0xFF];
                     dst[i + 3] = pal[p >> 24];
                 }
-                if (overlay && outY + l < OUT_LINES(DRAW_BUFFER_HEIGHT))    // status bar lines are not always refreshed
+                if (overlay && outY + l < OUT_LINES(DRAW_BUFFER_HEIGHT))
                 {
                     touchDrawOverlay(dst, OUT_FIRST_LINE + outY + l);
                 }
             }
-            // source lines up to lastSrc consumed: the renderer can overwrite them
             displayData.displayDmaLineBuffersSent = (lastSrc + 1) / (PIXELS_PER_DMA_LINE / SCREEN_WIDTH);
             displaySendPixels(buffer, n * SCREEN_WIDTH, outY + n >= outLines);
         }
         displayWaitAll();
+
+        uint32_t curPad = touchGetButtons();
+        if (bootPadRefreshes > 0 || curPad != lastPadMask)
+        {
+            if (bootPadRefreshes > 0) bootPadRefreshes--;
+            lastPadMask = curPad;
+            displaySetWindow(200, 40);
+            for (int py = 0, k = 0; py < 40; py += OUT_LINES_PER_CHUNK, k++)
+            {
+                uint16_t *buffer = lineBuffers[k % DISPLAY_MAX_QUEUED];
+                if (k >= DISPLAY_MAX_QUEUED) displayWaitOne();
+                int n = (40 - py < OUT_LINES_PER_CHUNK) ? (40 - py) : OUT_LINES_PER_CHUNK;
+                drawV6GamepadBarChunk(buffer, py, n, curPad);
+                displaySendPixels(buffer, n * SCREEN_WIDTH, py + n >= 40);
+            }
+            displayWaitAll();
+        }
+
         displayData.displayDmaLineBuffersSent = NUMBER_OF_DMA_LINES + 1;
         displayData.dmaBusy = 0;
     }

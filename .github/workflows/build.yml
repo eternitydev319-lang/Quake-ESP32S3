@@ -10,13 +10,14 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Compile QuakeESP32S3 in Cloud (ESP-IDF v5.5)
+      - name: Compile QuakeESP32S3 in Cloud (ESP-IDF v5.5.2)
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5
+          esp_idf_version: v5.5.2
           target: esp32s3
           path: QuakeESP32S3
           command: |
+            set -e
             idf.py -B build-gen -DBOARD=BOARD_GENERIC set-target esp32s3
             idf.py -B build-gen -DBOARD=BOARD_GENERIC build
             mkdir -p ../out
@@ -26,7 +27,8 @@ jobs:
                 cp "$f" ../out/quake_fw.bin
               fi
             done
-            cp tools/MCUPackConverter/bin/Debug/MCUPackConverter.exe ../out/ || true
+            ls -lh ../out/quake_fw.bin
+            cp tools/MCUPackConverter/bin/Debug/MCUPackConverter.exe ../out/
 
       - name: Package quake_fw.bin + Converter
         uses: actions/upload-artifact@v4

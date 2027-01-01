@@ -294,7 +294,11 @@ void displayInit(void)
     bus.quadhd_io_num = DISPLAY_PIN_IO3;
     bus.flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD;
 #else
+    #ifdef DISPLAY_PIN_MISO
+    bus.miso_io_num = DISPLAY_PIN_MISO;
+#else
     bus.miso_io_num = -1;
+#endif
     bus.quadwp_io_num = -1;
     bus.quadhd_io_num = -1;
 #if SD_MODE == SD_MODE_SPI

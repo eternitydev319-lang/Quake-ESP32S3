@@ -47,9 +47,10 @@ static const char *TAG = "quake";
 
 void bleHidInit(void);
 
+extern void boardReturnToOs(void);
 void NVIC_SystemReset(void)
 {
-    esp_restart();
+    boardReturnToOs();
 }
 
 unsigned int I_GetTimeMicrosecs(void)
